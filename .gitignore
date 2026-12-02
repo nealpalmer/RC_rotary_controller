@@ -1,0 +1,31 @@
+/ppm_ibus_translator_2dcmotor/ppm_ibus_translator_2dcmotor-backups
+/ppm_ibus_translator_2dcmotor - WithGyro/ppm_ibus_translator_2dcmotor-backups
+ppm_ibus_translator_2dcmotor/gerber/ppm_ibus_translator_2dcmotor-B_Cu.gbr
+ppm_ibus_translator_2dcmotor/gerber/ppm_ibus_translator_2dcmotor-B_Mask.gbr
+ppm_ibus_translator_2dcmotor/gerber/ppm_ibus_translator_2dcmotor-B_Paste.gbr
+ppm_ibus_translator_2dcmotor/gerber/ppm_ibus_translator_2dcmotor-B_Silkscreen.gbr
+ppm_ibus_translator_2dcmotor/gerber/ppm_ibus_translator_2dcmotor-Edge_Cuts.gbr
+ppm_ibus_translator_2dcmotor/gerber/ppm_ibus_translator_2dcmotor-F_Cu.gbr
+ppm_ibus_translator_2dcmotor/gerber/ppm_ibus_translator_2dcmotor-F_Mask.gbr
+ppm_ibus_translator_2dcmotor/gerber/ppm_ibus_translator_2dcmotor-F_Paste.gbr
+ppm_ibus_translator_2dcmotor/gerber/ppm_ibus_translator_2dcmotor-F_Silkscreen.gbr
+ppm_ibus_translator_2dcmotor/gerber/ppm_ibus_translator_2dcmotor-NPTH.drl
+ppm_ibus_translator_2dcmotor/gerber/ppm_ibus_translator_2dcmotor-PTH.drl
+/pic_prog/pic_prog-backups
+pic_prog/gerbers/pic_prog-B_Cu.gbr
+pic_prog/gerbers/pic_prog-B_Mask.gbr
+pic_prog/gerbers/pic_prog-B_Paste.gbr
+pic_prog/gerbers/pic_prog-B_Silkscreen.gbr
+pic_prog/gerbers/pic_prog-Edge_Cuts.gbr
+pic_prog/gerbers/pic_prog-F_Cu.gbr
+pic_prog/gerbers/pic_prog-F_Mask.gbr
+pic_prog/gerbers/pic_prog-F_Paste.gbr
+pic_prog/gerbers/pic_prog-F_Silkscreen.gbr
+pic_prog/gerbers/pic_prog-job.gbrjob
+pic_prog/gerbers/pic_prog-NPTH.drl
+pic_prog/gerbers/pic_prog-PTH.drl
+*.lck
+*.gbrjob
+ppm_ibus_translator_2dcmotor/fp-info-cache
+ppm_ibus_translator_2dcmotor - WithGyro/\#auto_saved_files\#
+pic_prog/fp-info-cache
