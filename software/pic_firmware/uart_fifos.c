@@ -3,9 +3,10 @@
 #include <stdint.h>
 #include <stdbool.h>
 
-#define B9600 96
-#define B57600 576
-#define B38400 384
+#define B115200 115200
+#define B57600 57600
+#define B38400 38400
+#define B9600 9600
 
 #ifdef RX_SIZE // can be overridden by the #include-ing file
 #else
@@ -132,10 +133,7 @@ void write_uart_hex(uint32_t val,char nibblecount)
  return;
 }
 
-#define MHZ32 true
-#define MHZ28p636 false
-
-void uart_setup(int baud_rate, bool mhz32)
+void uart_setup_hz(int baud_rate, uint32_t cpu_hz)
 {
 	// ***************
 	// setup UART for 38400 Baud
@@ -143,6 +141,8 @@ void uart_setup(int baud_rate, bool mhz32)
 	// 38400 = 28.636 / 4 / (SPBRG+1)
 	// SPBRG = 185.4 = 186 (0.3% error)
 	// ***************
+ SP1BRG = cpu_hz/baud_rate-1;
+ /*
  if (baud_rate==B9600) {
 	if (mhz32) {
  		SP1BRGH = 3;
@@ -166,6 +166,7 @@ void uart_setup(int baud_rate, bool mhz32)
  		SP1BRGL = 185; // from power_sense.c
 	}
  }
+ */
  TX1STAbits.BRGH = 1;
  BAUD1CONbits.BRG16 = 1;
 

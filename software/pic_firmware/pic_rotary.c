@@ -929,7 +929,7 @@ WPUC5 = 0;
 
 run_rc_car();
 
-uart_setup(B57600, MHZ32);
+uart_setup_hz(B115200, (uint32_t) 16000000);
 
 	// RX input Pin (pin RC3)
 ANSC3 = 0;
