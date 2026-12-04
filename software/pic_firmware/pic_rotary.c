@@ -52,14 +52,6 @@
 
 #define  PWR_DEFAULT 0 // default pin power is OFF
 
-#if 1
-	#define PIN_NEO LATB6 // PGC pin
-	#define TRIS_NEO TRISB6 // PGC pin
-#else
-	#define PIN_NEO LATB5 // unconnected pin - necessary for debugging
-	#define TRIS_NEO TRISB5 // unconnected pin - necessary for debugging
-#endif
-
 #define PPS_PORTA (0<<3)
 #define PPS_PORTB (1<<3)
 #define PPS_PORTC (2<<3)
@@ -139,35 +131,6 @@ __interrupt() void ISR(void)
 
  	// embed the uart interrupt code here
  UART_INTERRUPT
-}
-*/
-
-void enable_AB_decoder(void)
-{
- position = 0;
- changed = 0;
- 	// enable pullup on A/B pins
- WPUA2 = 1;
- WPUA3 = 1;
- TRISA2 = 1;
- TRISA3 = 1;
- ANSA2 = 0;
- ANSA3 = 0;
- 	// Enable ISR
- IOCAN = 0x0c; // enable interrupt on Negative change
- IOCAP = 0x0c; // enable interrupt on Positive change
- INTCONbits.IOCIE = 1; // enable interrupt on change
- INTCONbits.PEIE = 1; // enable all interrupts
- INTCONbits.GIE = 1; // enable all interrupts
-}
-
-/*
-void sleep_ms(int16_t i)
-{
- uint16_t j;
- while ((i--) > 0)
-	 for (j=0;j<612;j++)
-		 ;
 }
 */
 
@@ -953,7 +916,6 @@ OPTION_REGbits.nWPUEN = 0; // enable global Weak Pull Ups by individual WPUx# re
 	// These are also shared by buttons, so don't drive them.
 LATB6 = 0;
 LATB7 = 0;
-TRIS_NEO = 1;
 TRISB7 = 1;
 WPUB6 = 1;
 WPUB7 = 1;
@@ -967,43 +929,6 @@ WPUC5 = 0;
 
 run_rc_car();
 
-	// ENC_A,ENC_B as inputs from the AB encoder
-ANSA2 = 0;
-TRISA2 = 1; // always an input
-RA2PPS = 0;
-WPUA2 = 1; // pullup on board also
-
-ANSA3 = 0;
-TRISA3 = 1; // always an input
-RA3PPS = 0;
-WPUA3 = 1; // pullup on board also
-
-	// OUT[0:3] to enable power to LED/BUTTON connectors
-ANSB0 = 0;
-TRISB0 = 0; // always drive
-PIN_OUT0 = PWR_DEFAULT; // turn on/off power
-RB0PPS = 0;
-WPUB0 = 0;
-
-ANSB1 = 0;
-TRISB1 = 0; // always drive
-PIN_OUT1 = PWR_DEFAULT; // turn on/off power
-RB1PPS = 0;
-WPUB1 = 0;
-
-ANSA0 = 0;
-TRISA0 = 0; // always drive
-PIN_OUT2 = PWR_DEFAULT; // turn on/off power
-RA0PPS = 0;
-WPUA0 = 0;
-
-ANSA1 = 0;
-TRISA1 = 0; // always drive
-PIN_OUT3 = PWR_DEFAULT; // turn on/off power
-RA1PPS = 0;
-WPUA1 = 0;
-
-//uart_setup(B9600, MHZ32);
 uart_setup(B57600, MHZ32);
 
 	// RX input Pin (pin RC3)
@@ -1019,15 +944,6 @@ LATC1 = 0; // drive 0, because it won't clobber the UART
 RC1PPS = 0x24; // TX/CK
 WPUC1 = 0;
 
-TRISB7 = 1; // ICSPDAT (can have a jumper to GND)
-WPUB7 = 1;
-TRIS_NEO = 1; // ICSPCLK/NeoPixel (can have a jumper to GND)
-WPUB6 = 1;
-
-enable_AB_decoder();
-uint8_t rotary_led;
-
-uint8_t neopixel_index=0xff;
 while (1) {
 	PIN_LED = (__bit) (position&1);
 
@@ -1046,108 +962,7 @@ while (1) {
 	}
 
 	handle_uart();
-
-	if (neopixel_count != 0) {
-			neopixel_index++;
-			if (neopixel_index>=neopixel_count) {
-				// send a stop (wait a while)
-				for (int16_t i=0;i<1000;i++)
-					NOP();
-				neopixel_index = 0;
-				if (neopixel_pattern==PATTERN_ROTARY)
-					rotary_led = neopixel_count-1-(position/(int)(NUM_POS/neopixel_count));
-				if (neopixel_pattern==PATTERN_FAST_ROTARY)
-					rotary_led = neopixel_count-1-(position%neopixel_count);
-				//rotary_led = 3;
-				//neopixel_pattern = (neopixel_pattern+1)%PATTERN_WHITE;
-					// set the first pixel to black
-				if (0) {
-					send_neopixel_byte(0x00); // G
-					send_neopixel_byte(0x00); // R
-					send_neopixel_byte(0x00); // B
-				}
-			}
-
-			TRIS_NEO = 0; // drive the pin
-			//neopixel_count = 12;
-			//neopixel_pattern = PATTERN_BLACK+4;
-			for (neopixel_index=0;neopixel_index<neopixel_count;neopixel_index++) {
-				uint8_t r = neopixel_pattern&0x30;
-				uint8_t g = (neopixel_pattern<<2)&0x30;
-				uint8_t b = (neopixel_pattern<<4)&0x30;
- //INTCONbits.GIE = 0; // disable all interrupts
-				if (neopixel_pattern<=PATTERN_WHITE) {
-					send_neopixel_byte(g); // G
-					send_neopixel_byte(r); // R
-					send_neopixel_byte(b); // B
-				} else if (neopixel_pattern>=PATTERN_SINGLE) {
-					if ((neopixel_pattern-PATTERN_SINGLE)==neopixel_index) {
-						send_neopixel_byte(0x3f); // G
-						send_neopixel_byte(0x3f); // R
-						send_neopixel_byte(0x3f); // B
-				    } else {
-						send_neopixel_byte(0); // G
-						send_neopixel_byte(0); // R
-						send_neopixel_byte(0); // B
-					}
-				} else if ((neopixel_pattern==PATTERN_ROTARY) || (neopixel_pattern==PATTERN_FAST_ROTARY)) {
-					if (rotary_led==neopixel_index) {
-						send_neopixel_byte(0x3f); // G
-						send_neopixel_byte(0x3f); // R
-						send_neopixel_byte(0x3f); // B
-				    } else {
-						send_neopixel_byte(0); // G
-						send_neopixel_byte(0); // R
-						send_neopixel_byte(0); // B
-					}
-				} else {
-					switch (neopixel_pattern) {
-						case PATTERN_BLACK:
-							send_neopixel_byte(0x00); // G
-							send_neopixel_byte(0x00); // R
-							send_neopixel_byte(0x00); // B
-						break;
-						case PATTERN_WHITE:
-							send_neopixel_byte(0x40); // G
-							send_neopixel_byte(0x40); // R
-							send_neopixel_byte(0x40); // B
-						break;
-					}
-				}
- //INTCONbits.GIE = 1; // enable all interrupts
- 
-					// get out of this loop if there are any bytes being received
- 				if (!is_uart_read_empty()) {
-					neopixel_index = neopixel_count;
-				}
-			}
-	} else {
-			TRIS_NEO = 1; // float the pin
-	}
  }
-}
-
-void send_neopixel_byte(uint8_t val)
-{
- INTCONbits.GIE = 0; // disable all interrupts
- for (int8_t i=8;i!=0;i--) {
-	if ((val&0x80)==0) {
-		PIN_NEO = 1;
-		//NOP();
-		PIN_NEO = 0;
-	} else {
-		PIN_NEO = 1;
-		NOP();
-		NOP();
-		NOP();
-		NOP();
-		//NOP();
-		//NOP();
-		PIN_NEO = 0;
-	}
-	val = (uint8_t) (val<<1);
- }
- INTCONbits.GIE = 1; // enable all interrupts
 }
 
 		// *************************************
@@ -1171,19 +986,6 @@ void handle_uart(void) {
 		} else if (ch=='\n') {
 			char led;
 			switch (uart_command) {
-				case 'n':
-					neopixel_count = uart_value;
-					//neopixel_pattern = PATTERN_BLACK+0x10;
-					if (neopixel_count == 0) {
-						TRIS_NEO = 1;
-					} else {
-						TRIS_NEO = 0;
-						//PIN_NEO = 0;
-					}
-				break;
-				case 'p':
-					neopixel_pattern = uart_value;
-				break;
 				case 'v': // voltage enables
 					PIN_OUT0 = (uart_value>>0)&1;
 					PIN_OUT1 = (uart_value>>1)&1;
