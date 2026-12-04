@@ -29,3 +29,21 @@ pic_prog/gerbers/pic_prog-PTH.drl
 ppm_ibus_translator_2dcmotor/fp-info-cache
 ppm_ibus_translator_2dcmotor - WithGyro/\#auto_saved_files\#
 pic_prog/fp-info-cache
+*.un~
+software/program_pic/makefile~
+*.cpp~
+*.c~
+/software/pic_firmware/usbjoystick_pic.X/build
+/software/pic_firmware/usbjoystick_pic.X/dist
+software/pic_firmware/usbjoystick_pic.X/defmplabxtrace.log
+software/pic_firmware/usbjoystick_pic.X/defmplabxtrace.log.inx
+software/pic_firmware/usbjoystick_pic.X/queuelogs/debugtool.txt
+*.swp
+/software/pic_firmware/pic_rotary.X/dist
+software/pic_firmware/pic_rotary.X/nbproject/Package-default.bash~
+software/pic_firmware/pic_rotary.X/nbproject/Makefile-variables.mk~
+software/pic_firmware/pic_rotary.X/nbproject/project.xml~
+software/pic_firmware/pic_rotary.X/nbproject/Makefile-impl.mk~
+software/pic_firmware/pic_rotary.X/nbproject/configurations.xml~
+software/program_pic/smartbutton.hex
+software/program_pic/usbjoy.hex
