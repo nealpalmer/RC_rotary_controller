@@ -34,7 +34,7 @@ uint8_t tx_wptr = 0;
 
 void write_uart(char val);
 int16_t read_uart(void);
-void uart_setup(int baud_rate, bool mhz32);
+void uart_setup_hz(uint32_t baud_rate, uint32_t cpu_hz);
 
 bool is_uart_write_empty(void)
 {
@@ -133,7 +133,7 @@ void write_uart_hex(uint32_t val,char nibblecount)
  return;
 }
 
-void uart_setup_hz(int baud_rate, uint32_t cpu_hz)
+void uart_setup_hz(uint32_t baud_rate, uint32_t cpu_hz)
 {
 	// ***************
 	// setup UART for 38400 Baud
@@ -141,7 +141,7 @@ void uart_setup_hz(int baud_rate, uint32_t cpu_hz)
 	// 38400 = 28.636 / 4 / (SPBRG+1)
 	// SPBRG = 185.4 = 186 (0.3% error)
 	// ***************
- SP1BRG = cpu_hz/baud_rate-1;
+ SP1BRG = (uint16_t) (cpu_hz/baud_rate/4-1);
  /*
  if (baud_rate==B9600) {
 	if (mhz32) {
