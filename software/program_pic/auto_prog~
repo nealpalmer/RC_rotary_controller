@@ -1,0 +1,19 @@
+#!/usr/bin/bash
+FILE="$1"
+#echo stat -c %Y "$FILE"
+LAST_MOD=$(stat -c %Y "$FILE")
+
+while true; do
+	echo
+	echo
+	echo "Waiting for "$FILE" to be updated..."
+
+	while [ "$(stat -c %Y "$FILE" 2>/dev/null )" = "$LAST_MOD" ]; do
+    		sleep 1
+	done
+	echo "File updated!"
+	LAST_MOD=$(stat -c %Y "$FILE")
+	make
+
+done
+

@@ -34,10 +34,10 @@
 // 	PWM3 (10-bit pwm 3,4,9)
 // 	GND or VCC output (depending on direction of the motor)
 // RA0:
-// 	"PWM3"
+// 	"PWM3" for weapon motor
 // 	PWM5 (16-bit pwm 5,6,11)
 // RA1:
-// 	"PWM4"
+// 	"PWM4" for weapon motor
 // 	PWM6 (16-bit pwm 5,6,11)
 // RA2:
 // 	"LED_GREEN"
@@ -129,9 +129,25 @@ void handle_uart(void);
 void reboot_now(void);
 void kick_watchdog(void);
 void send_neopixel_byte(uint8_t val);
+void read_eeprom(void);
+void update_eeprom(void);
 
-uint8_t neopixel_count=0;
-uint8_t neopixel_pattern=PATTERN_BLACK+0x08;
+struct st_eeprom_data {
+	uint8_t st_size; // number of bytes in this structure
+
+	 // receiver channels are [0..7] based
+	uint8_t ch_rot1; // receiver channel for 1st rotary axis
+	uint8_t ch_rot2; // receiver channel for 2nd rotary axis
+	uint8_t ch_leftright; // receiver channel for joystick
+	uint8_t ch_fwdrev; // receiver channel for joystick
+	uint8_t ch_weapon1; // receiver channel
+	uint8_t ch_weapon2; // receiver channel
+
+	uint8_t inv_leftdrive; // invert the output for the left motor
+	uint8_t inv_rightdrive; // invert the output for the right motor
+
+	uint8_t st_magic; // always has a value of 0x35
+} ee;
 
 // *******************************************
 // A/B decoder Interrupt routine
@@ -224,18 +240,46 @@ uint8_t hex_to_int(char a,char b)
 #define CH_FWDREV 2
 #define CH_LEFTRIGHT 3
 #define CH_EN_ROT 4
-#define CH_WEAPON 5
+#define CH_WEAPON1 5
 #define CH_WEAPON2 6
-#define CH_WEAPON3 7
+//#define CH_WEAPON3 7
 
 #define I2C_DEV_GYRO 0xD0 // or could be 0xD2 depending on ADD0 pin.
 #define I2C_DEV_MAG 0x18
+#define I2C_DEV_EE 0xA0
 
 void set_drive_pwm(int16_t left_motor, int16_t right_motor);
 void set_weapon_pwms(int16_t pwr3,int16_t pwr4);
 
+void set_drive_coast(void)
+{
+	// coast mode for both drive motors
+ LATC1 = 0;
+ LATC2 = 0;
+ LATC4 = 0;
+ LATC5 = 0;
+ RC1PPS = 0x00; // software
+ RC2PPS = 0x00; // software
+ RC4PPS = 0x00; // software
+ RC5PPS = 0x00; // software
+}
+
 void set_drive_pwm(int16_t left_motor, int16_t right_motor)
 {
+	// optionally invert the directions of the motors
+ if (ee.inv_leftdrive!=0) left_motor = -left_motor;
+ if (ee.inv_rightdrive!=0) right_motor = -right_motor;
+
+	// *********************
+	// DRV8231A H-Bridge driver chip:
+	// IN1 and IN2 input control pins:
+	// - IN1=0, IN2=0 => OUT1=Z, OUT2=Z (this is coasting, and low power sleep mode)
+	// - IN1=1, IN2=0 => OUT1=H, OUT2=L
+	// - IN1=0, IN2=1 => OUT1=L, OUT2=H
+	// - IN1=1, IN2=1 => OUT1=L, OUT2=L (this is braking mode)
+	//
+	// The OUT1/OUT2 should alternate between L/H and L/L (braking mode)
+	// *********************
 #if 1
 		// Make steering a priority.  Make sure the differential between the left and right is kept.
 	if (left_motor - right_motor > 255) {
@@ -277,9 +321,11 @@ void set_drive_pwm(int16_t left_motor, int16_t right_motor)
  if (left_motor >= 0 ) {
  	RC5PPS = 0x19; // PWM3
  	RC4PPS = 0x00; // software
+ 	LATC4 = 1; // drive motor control high
  } else {
  	RC5PPS = 0x00; // software
  	RC4PPS = 0x19; // PWM3
+ 	LATC5 = 1; // drive motor control high
  }
 
  PWM4DCL = 0xc0;
@@ -287,13 +333,15 @@ void set_drive_pwm(int16_t left_motor, int16_t right_motor)
  if (right_motor >= 0 ) {
  	RC2PPS = 0x1a; // PWM4
  	RC1PPS = 0x00; // software
+ 	LATC1 = 1; // drive motor control high
  } else {
  	RC2PPS = 0x00; // software
  	RC1PPS = 0x1a; // PWM4
+ 	LATC2 = 1; // drive motor control high
  }
 }
 
-void set_weapon_pwms(int16_t pwr3,int16_t pwr4) // input is -128 to +127, multiplied by 4x, gives a rangd of 0.5ms to 2.5ms (should have wanted 1ms to 2ms, by spec).
+void set_weapon_pwms(int16_t pwr3,int16_t pwr4) // input is -128 to +127, multiplied by 4x, gives a range of 0.5ms to 2.5ms (should have wanted 1ms to 2ms, by spec).
 {
  if (pwr3 > 127) pwr3 = 127;
  if (pwr3 < -128) pwr3 = -128;
@@ -301,26 +349,34 @@ void set_weapon_pwms(int16_t pwr3,int16_t pwr4) // input is -128 to +127, multip
  if (pwr4 > 127) pwr4 = 127;
  if (pwr4 < -128) pwr4 = -128;
 
+ 	// PWM6PR is 10,000 for 20,000us
+	// The resolution of PWM#DC is 2us per value.
+	// The center is 1,500us (i.e. 750)
+	// The range from center is +/-500
  PWM5DC = (uint16_t) (750 + 4 * pwr3); // 1.0ms to 2.0ms (range of 'pwr3' is -128 to +127)
- PWM6DC = (uint16_t) (750 + 4 * pwr4); // 1.0ms to 2.0ms (range of 'pwr3' is -128 to +127)
+ PWM6DC = (uint16_t) (750 + 4 * pwr4); // 1.0ms to 2.0ms (range of 'pwr4' is -128 to +127)
  PWM5LDCONbits.LDA = 1;
  PWM6LDCONbits.LDA = 1;
 }
 
 void I2C_Init(void) {
-    // 1. Configure RC4 (SCL) and RC3 (SDA) as digital inputs
-    ANSB3 = 0;
-    ANSB4 = 0;
-    TRISB3 = 1;
-    TRISB4 = 1;
-	WPUB3 = 0;
-	WPUB4 = 0;
+    // 1. Configure RC7 (SCL) and RC6 (SDA) as digital inputs
+    ANSC6 = 0;
+    ANSC7 = 0;
+    TRISC6 = 1;
+    TRISC7 = 1;
+    WPUC6 = 0;
+    WPUC7 = 0;
+    //ODC6 = 1;
+    //ODC7 = 1;
+    //LATC6 = 0;
+    //LATC7 = 0;
 
     // 2. Map PPS inputs and outputs bidirectionally to RB3 & RB4
-    SSPCLKPPS = 0x08 + 0x04;       // RB4 -> SCL input
-    SSPDATPPS = 0x08 + 0x03;       // RB3 -> SDA input
-    RB4PPS    = 0b100001;   // MSSP SCK/SCL -> RB3 output (0x21)
-    RB3PPS    = 0b100010;   // MSSP SDO/SDA -> RB4 output (0x22)
+    SSPCLKPPS = 0x10 + 0x07;       // RC7 -> SCL input
+    SSPDATPPS = 0x10 + 0x06;       // RC6 -> SDA input
+    RC7PPS    = 0x21;   // MSSP SCK/SCL -> RC7 output (0x21)
+    RC6PPS    = 0x22;   // MSSP SDO/SDA -> RC6 output (0x22)
 
     // 3. Configure MSSP1 for I2C Master Mode @ 100 kHz
     SSP1STAT = 0x80;        // SMP = 1 (Slew rate control disabled for 100 kHz)
@@ -332,6 +388,8 @@ void I2C_Init(void) {
 #else // OSC16MHZ
     SSP1ADD  = 79;          // 32 MHz / (4 * (79 + 1)) = 100 kHz
 #endif // OSC16MHZ
+
+ SSP1IF = 0; // clear interrupt status flag
 }
 
 void CCP1_Capture_Init(void) {
@@ -532,85 +590,92 @@ void i2c_burst_read(uint8_t dev, uint8_t addr,uint8_t len)
  SSP1IF = 0; // clear interrupt status flag
 }
 
+static inline void I2C1_WaitIdle(void) {
+    // Wait until Start, Repeated Start, Stop, Receive, Ack, and R/W are all idle
+    while ((SSP1CON2 & 0x1F) || (SSP1STATbits.R_nW));
+}
+
+void I2C1_Start(void) {
+    I2C1_WaitIdle();
+    SSP1CON2bits.SEN = 1;           // Initiate Start condition
+    while (SSP1CON2bits.SEN);       // Wait for Start to complete
+}
+
+void I2C1_RepeatedStart(void) {
+    I2C1_WaitIdle();
+    SSP1CON2bits.RSEN = 1; // Initiate Repeated Start condition
+}
+
+
+void I2C1_Stop(void) {
+    I2C1_WaitIdle();
+    SSP1CON2bits.PEN = 1;           // Initiate Stop condition
+    while (SSP1CON2bits.PEN);       // Wait for Stop to complete
+}
+
+// Writes one byte and returns true if the slave sent an ACK (ACKSTAT == 0)
+bool I2C1_WriteByte(uint8_t data) {
+    I2C1_WaitIdle();
+    PIR1bits.SSP1IF = 0;            // Clear MSSP interrupt flag
+    SSP1BUF = data;                 // Load buffer to start transmission
+    while (!PIR1bits.SSP1IF) {
+	    ;       // Wait for 9th clock cycle (ACK/NACK) to finish
+	 PIN_GLED=1;PIN_GLED=0; // toggle a LED
+    }
+    PIR1bits.SSP1IF = 0;
+    return !SSP1CON2bits.ACKSTAT;   // 0 = ACK received, 1 = NACK received
+}
+
+// Read a single byte; pass ack = 1 to send ACK (more bytes to read), ack = 0 to send NACK (last byte)
+uint8_t I2C1_Read(uint8_t ack) {
+    uint8_t data;
+    
+    I2C1_WaitIdle();
+    SSP1CON2bits.RCEN = 1; // Enable Receive mode
+    
+    I2C1_WaitIdle();
+    data = SSP1BUF;        // Read received byte from buffer
+    
+    I2C1_WaitIdle();
+    SSP1CON2bits.ACKDT = (ack) ? 0 : 1; // 0 = ACK, 1 = NACK
+    SSP1CON2bits.ACKEN = 1;             // Send ACK/NACK sequence
+    
+    return data;
+}
+
 uint8_t i2c_read(uint8_t dev, uint8_t addr)
 {
  uint8_t retval;
 
  // start bit
- SSP1CON2bits.SEN = 1;
- while (SSP1IF == 0) {
-	 //PIN_GLED=0;PIN_GLED=1; // wait for start bit to be sent
- }
- SSP1IF = 0; // clear interrupt status flag
+ I2C1_Start();
 
  // device address (write)
- SSP1BUF = dev & 0xfe;
- while (SSP1IF == 0) {
-	 //PIN_GLED=0;PIN_GLED=1; // wait for interrupt
+ if (!I2C1_WriteByte(dev & 0xfe)) {
+	 I2C1_Stop();
+	 return(0);
  }
- SSP1IF = 0; // clear interrupt status flag
-
- 	// no ack!
- if (SSP1CON2bits.ACKSTAT==1) {
-		 SSP1CON2bits.PEN = 1; // send a stop
- 		while (SSP1IF == 0) {
-	 		//PIN_GLED=0;PIN_GLED=1; // wait for interrupt
- 		}
- 		SSP1IF = 0; // clear interrupt status flag
-		 return(0);
- }
- /*
- if (SSP1CON2bits.ACKSTAT==0) {
-		 SSP1CON2bits.PEN = 1; // send a stop
- 		while (SSP1IF == 0)
-		 		; // wait for interrupt
- 		SSP1IF = 0; // clear interrupt status flag
-		 return(1);
- }
- */
 
  // send sub-address
- SSP1BUF = addr;
- while (SSP1IF == 0) {
-	//PIN_GLED=0;PIN_GLED=1; // wait for interrupt
+ if (!I2C1_WriteByte(addr)) {
+	 I2C1_Stop();
+	 return(0);
  }
- SSP1IF = 0; // clear interrupt status flag
 
  // re-start bit
- SSP1CON2bits.RSEN = 1; // send a restart
- while (SSP1IF == 0) {
-	//PIN_GLED=0;PIN_GLED=1; // wait for interrupt
- }
- SSP1IF = 0; // clear interrupt status flag
+ I2C1_RepeatedStart();
 
  // device address (read)
- SSP1BUF = dev | 0x01;
- while (SSP1IF == 0) {
-	//PIN_GLED=0;PIN_GLED=1; // wait for interrupt
+ if (!I2C1_WriteByte(dev | 0x01)) {
+	 I2C1_Stop();
+	 return(0);
  }
- SSP1IF = 0; // clear interrupt status flag
 
  // read data byte
- SSP1CON2bits.RCEN = 1; // initiate reception of a byte
- while (SSP1IF == 0) {
-	//PIN_GLED=0;PIN_GLED=1; // wait for interrupt
- }
- SSP1IF = 0; // clear interrupt status flag
- retval = SSP1BUF;
-
- SSP1CON2bits.ACKDT = 1; // not ack (i.e. last byte)
- SSP1CON2bits.ACKEN = 1; // send the ACK bit
- while (SSP1IF == 0) {
-	//PIN_GLED=0;PIN_GLED=1; // wait for interrupt
- }
- SSP1IF = 0; // clear interrupt status flag
+ retval = I2C1_Read(0); // with NACK
 
  // stop bit
- SSP1CON2bits.PEN = 1; // send a stop
- while (SSP1IF == 0) {
-	//PIN_GLED=0;PIN_GLED=1; // wait for interrupt
- }
- SSP1IF = 0; // clear interrupt status flag
+ I2C1_Stop();
  
  return(retval);
 }
@@ -701,19 +766,15 @@ void run_rc_car(void)
  // for a 10-bit PWM3/4: the resolution is about 100 out of 1023 clock cycles
  T2CONbits.OUTPS = 0; // divide by 1 (not used)
  T2HLTbits.MODE = 0; // simple free-running
- T2CLKCONbits.CS = 5; // MFINTOSC
-#ifdef OSC16MHZ
- T2CONbits.CKPS = 6; // divide by 16: 500,000Hz/50/16 = 625
-#else // OSC16MHZ
- T2CONbits.CKPS = 6; // divide by 16: 500,000Hz/50/16 = 625
-#endif // OSC16MHZ
+ T2CLKCONbits.CS = 5; // MFINTOSC (500Khz)
+ T2CONbits.CKPS = 6; // divide by 16: 500,000 Hz/50/16 = 625
  T2PR = (uint8_t) (625/4); // 155
  T2CONbits.ON = 1;
 
  PWM3CON = 0;
  PWM4CON = 0;
- //PWM3CONbits.POL = 0;
- //PWM4CONbits.POL = 0;
+ PWM3CONbits.POL = 1; // invert so that a small PWM number will end up with H + mostlyH on IN# pins, and OUT# will end up with L+mostlyL.
+ PWM4CONbits.POL = 1;
  CCPTMRS2bits.P3TSEL = 0; // use TMR2
  CCPTMRS2bits.P4TSEL = 0; // use TMR2
  set_drive_pwm(0,0);
@@ -724,6 +785,7 @@ void run_rc_car(void)
  PWM3CONbits.EN = 1;
  PWM4CONbits.EN = 1;
 
+ /*
  ANSA0 = 0;
  RA0PPS = 0x19; // PWM3
  WPUA0 = 0;
@@ -735,37 +797,36 @@ void run_rc_car(void)
  WPUA1 = 0;
  //PIN_OUT3 = PWR_DEFAULT; // turn on/off power
  TRISA1 = 0; // always drive
+*/
 
 
- // setup I2C
- I2C_Init();
 
  
  PIN_GLED = 0;
 
  // wait 1s
- for (uint16_t i=0;i<1*50;i++) {
-	 while (TMR2IF==0)
-		 ;
-	 TMR2IF=0;
+ for (uint8_t i=0;i<20;i++) {
+     	delay_ms(50);
  	PIN_GLED = i&1;
  }
 
+ PIN_GLED = 0;
+ PIN_GLED = 1;
+ for (uint8_t i=0;i<20;i++) {
+     	delay_ms(50);
+ 	PIN_BLED = i&1;
+ }
+
+ init_bno055();
+
+#ifdef OLD_DEVICE_CANT_BUY_ANYMORE
  // Initialize 9-axis accel/gyro/compass
  i2c_read(I2C_DEV_GYRO,0);  // should return 0xEA
  i2c_write(I2C_DEV_GYRO, 0x06, 0x80); // full device reset
- // wait 50-100ms;
- for (uint16_t i=0;i<5;i++) {
-	 while (TMR2IF==0)
-		 ;
-	 TMR2IF=0;
- }
+ delay_ms(100); // wait 50-100ms;
+
  i2c_write(I2C_DEV_GYRO, 0x06, 0x01); // clear SLEEP bit, and select PLL
- for (uint16_t i=0;i<1;i++) { // 10ms delay
-	 while (TMR2IF==0)
-		 ;
-	 TMR2IF=0;
- }
+ delay_ms(10); // wait 10ms
  i2c_write(I2C_DEV_GYRO, 0x07, 0x00); // Enable 3 accel, 3 gyro axes
 
 #define BANK_SEL 0x7f
@@ -778,26 +839,22 @@ void run_rc_car(void)
  i2c_write(I2C_DEV_GYRO, BANK_SEL, 0x0); // bank 0x0
  i2c_write(I2C_DEV_GYRO, 0x03, 0x0); // disable internal i2c master
  i2c_write(I2C_DEV_GYRO, 0x0f, 0x2); // enable BYPASS_EN
- for (uint16_t i=0;i<1;i++) { // 10ms delay
-	 while (TMR2IF==0)
-		 ;
-	 TMR2IF=0;
- }
+ delay_ms(10); // wait 10ms
 
  i2c_read(I2C_DEV_MAG, 0x01); // should return 0x09
  i2c_write(I2C_DEV_MAG, 0x31, 0x08); // continuous measurement mode 4 (100Hz)
+ delay_ms(10); // wait 10ms
+#endif
 
- TMR2IF=0;
- while (TMR2IF==0)
-	 ;
- TMR2IF=0;
  set_drive_pwm(0,0);
- 	// wait in the centered position for 10s (10*50hz)
+ 	// wait in the centered position for 4s (4*50hz)
  PIN_GLED = 1; // on
+ PIN_BLED = 0; // off
  for (uint16_t i=0;i<4*50;i++) {
 	 while (TMR2IF==0)
 		 ;
 	 TMR2IF=0;
+ 	PIN_GLED = i&1;
  	 set_drive_pwm(0,0);
 	 set_weapon_pwms((i/50)*(128/10),0); // move every second to a new position
  }
@@ -812,15 +869,43 @@ void run_rc_car(void)
 	 set_weapon_pwms((i/50)*(128/10),0); // move every second to a new position
  }
 
+ /*
+  	// test eeprom value changes
+ ee.inv_leftdrive = 1;
+ ee.inv_rightdrive = 1;
+ update_eeprom();
+ */
+
+
+ 	// test the HBridge motor drivers and weapon PWM outputs
+ while (1) {
+	 set_drive_pwm(0,0);
+	 delay_ms(1000);
+
+	 PIN_BLED = 1;
+	 for (int i=0;i<255;i+=1) {
+	 	set_drive_pwm(i,i);  // go from 0 power to full power forwards
+		delay_ms(30);
+		PIN_GLED = (i/50)&1;
+	 	set_weapon_pwms(i-128,-(i-128)); // increment/decrement pwm
+	 	//set_weapon_pwms(0,10);
+	 }
+	 PIN_BLED = 0;
+	 for (int i=0;i<255;i+=1) {
+	 	set_drive_pwm(-i,-i);  // go from 0 power to full power reverse
+		delay_ms(30);
+		PIN_GLED = (i/50)&1;
+	 	set_weapon_pwms(i-128,-(i-128)); // increment/decrement pwm
+	 	//set_weapon_pwms(-10,0);
+	 }
+ }
+
  uint8_t cntr=0;
  uint8_t pos=0;
  while (1) {
 	 if (TMR2IF==1) {
 		 cntr++;
 		 TMR2IF = 0; // clear ISR
-		 //for (int i=0;i<1000;i++)
-			 //;
- 		//set_lr_pwm(cntr,128);
 		if (0) {
 			//set_lr_pwm(128,128); // don't drive
 				// Drive the robot from the left joystick only.
@@ -952,11 +1037,17 @@ int main(void)
  WDTCONbits.SWDTEN = 1;
 #endif
 
+OPTION_REGbits.nWPUEN = 0; // enable global Weak Pull Ups by individual WPUx# registers
+
+ 	// ***************
+ 	// setup I2C
+ 	// ***************
+ I2C_Init();
+ 	//read_eeprom();
+
 	// ***************
 	// setup IO pins
 	// ***************
-	
-OPTION_REGbits.nWPUEN = 0; // enable global Weak Pull Ups by individual WPUx# registers
 	
  	// ICSPCLK/DAT RB6/RB7
 	// These are also shared by buttons, so don't drive them.
@@ -984,7 +1075,7 @@ WPUA5 = 0;
  	// ****************************
 	// "PWM3","PWM4" pins for weapon motors (uses 16-bit pwm5,6)
  	// setup RA0/RA1,PWM5/6 to output for a servo/ESC for the weapon motor
- 	// 20ms period
+ 	// 20ms period (50Hz)
  	// 1ms-2ms duty cycle
  	// ****************************
  ANSA0 = 0;
@@ -1007,10 +1098,11 @@ WPUA5 = 0;
  PWM5CON = 0; // clear control register
 
 #ifdef OSC16MHZ
- PWM6CLKCON = 0x50; // CS=Fosc (16MHz), prescaler 32:1
+ PWM6CLKCON = 0x50; // CS=Fosc (16MHz), prescaler 32:1 => 500khz
 #else // OSC16MHZ
- PWM6CLKCON = 0x60; // CS=Fosc (32MHz), prescaler 64:1
+ PWM6CLKCON = 0x60; // CS=Fosc (32MHz), prescaler 64:1 => 500khz
 #endif // OSC16MHZ
+       // 500,000Hz / 50Hz (20ms) = 10,000
  PWM6PR = 9999; // 20ms
  PWM6PH = 0; // zero phase offset
  PWM6CON = 0; // clear control register
@@ -1074,6 +1166,17 @@ WPUA5 = 0;
  PWM3CONbits.EN = 1;
  PWM4CONbits.EN = 1;
 
+	// **************************
+	// Set VREF for HBRIDGE to 5V (this should probably disable it)
+	// Neal, todo, fixme: probably should set this to a reasonable value to do some current limiting.  And read the setting from the eeprom.
+	// Should use an ADC+OPAMP as output.
+	// **************************
+ LATB1 = 1; // drive to 5V
+ ANSB1 = 0;
+ RB1PPS = 0; // software
+ WPUB1 = 0;
+ TRISB1 = 0; // always drive
+
  // *****************************************
  // Setup uart to decode ibus protocol (115.2kbaud).
  // *****************************************
@@ -1096,6 +1199,21 @@ uart_setup_hz(B115200, (uint32_t) 16000000);
 #else
 uart_setup_hz(B115200, (uint32_t) 32000000);
 #endif
+
+I2C_Init();
+ while (1) {
+	 PIN_GLED = 0;
+	 PIN_BLED = 1;
+ 	read_eeprom();
+	for (uint32_t i=0;i<10000;i++) 
+		;
+	 //delay_ms(100);
+	 PIN_GLED = 1;
+	 PIN_BLED = 0;
+	for (uint32_t i=0;i<10000;i++) 
+		;
+	 //delay_ms(100);
+ }
 
 run_rc_car();
 
@@ -1158,6 +1276,44 @@ void handle_uart(void) {
 	}
 }
 
+void read_eeprom(void)
+{
+ i2c_read(I2C_DEV_EE, 0);
+ return;
+	// Read all bytes from the on-board i2c eeprom 24c01
+ for (uint8_t i=0;i<sizeof(struct st_eeprom_data);i++) {
+ 	((uint8_t*)&ee)[i] = i2c_read(I2C_DEV_EE, i);
+ }
+
+ 	// eeprom data structure doesn't match, so re-write it with reasonable values.
+ if ((ee.st_size != sizeof(struct st_eeprom_data)) || (ee.st_magic!=0x35)) {
+	 ee.st_size = sizeof(struct st_eeprom_data);
+
+	 ee.ch_rot1 = CH_ROT1;
+	 ee.ch_rot2 = CH_ROT2;
+	 ee.ch_leftright = CH_LEFTRIGHT;
+	 ee.ch_fwdrev = CH_FWDREV;
+	 ee.ch_weapon1 = CH_WEAPON1;
+	 ee.ch_weapon2 = CH_WEAPON2;
+
+	 ee.inv_leftdrive = 0;
+	 ee.inv_rightdrive = 0;
+
+	 ee.st_magic = 0x35;
+	 update_eeprom();
+ }
+}
+
+void update_eeprom(void)
+{
+ for (uint8_t i=0;i<sizeof(struct st_eeprom_data);i++) {
+	 	// Only write to the eeprom when the data doesn't match (yes this takes significantly longer, but writes are done in human time).
+ 	uint8_t val = i2c_read(I2C_DEV_EE, i);
+ 	uint8_t sw_val = ((uint8_t*)&ee)[i];
+	if (val != sw_val)
+ 		i2c_write(I2C_DEV_EE, i, ((uint8_t*)&ee)[i] );
+ }
+}
 
 /*
 void reboot_now(void)

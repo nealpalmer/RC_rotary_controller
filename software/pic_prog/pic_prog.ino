@@ -25,28 +25,16 @@ uint8_t prog_pic = 0;  // stop driving upper 2 button outputs
 struct {
 	uint8_t len;
 	uint8_t id; // 4-bits to set upper 4 id_buttons
-	uint8_t neopixel_count;
 	uint8_t led_mode[BUTTON_COUNT];
 	uint8_t inv[5]; // invert the direction of the 4 analog inputs, and the encoder
 	uint8_t pwren;
 	uint8_t sb_mid[BUTTON_COUNT];
-	uint8_t linearize;
-	uint8_t is_dumb_button[BUTTON_COUNT];
 	uint16_t center[4]; // 512 is usually the center, if set to 0, then centering isn't used
 	uint16_t scale[4]; // 512 means 1:1 scaling
 } ee;
 
 enum { // list of LED states for smart buttons
-	LED_OFF,
-	LED_ON,
 	LED_ON_100MS, // on for 100ms when pressed
-	LED_ON_PRESSED,
-	LED_FLASHING,
-	LED_SIN,
-	LED_FLASHING_PRESSED,
-	LED_TOGGLE_LIT_STARTON,
-	LED_TOGGLE_FLASHING,
-	LED_TOGGLE_LIT_STARTOFF,
 	LED_NONE
 };
 
@@ -57,7 +45,6 @@ uint8_t led_state[BUTTON_COUNT];
 int8_t smartbutton_test=0;
 uint8_t responselen_min[BUTTON_COUNT];
 uint8_t responselen_max[BUTTON_COUNT];
-uint8_t neopixel_pattern = 1; // light blue
 uint8_t debug = 0;
 uint8_t last_count = 0;
 uint8_t voltage_enables;
@@ -65,6 +52,8 @@ uint8_t voltage_enables;
 #define PGC 15
 #define PGD 14
 #define MCLR 9
+#define BUFF_ENn 6
+#define UART_ENn 2
 
 Joystick_ joystick(
 	JOYSTICK_DEFAULT_REPORT_ID, JOYSTICK_TYPE_JOYSTICK,
@@ -77,7 +66,6 @@ Joystick_ joystick(
 
 uint8_t data[32];
 int previousStates[6];
-int neopixel_repeat_timer;
 
 void ee_read(void);
 void ee_update(void);
@@ -173,8 +161,7 @@ USBRename dummy = USBRename();
 void setup() {
   // put your setup code here, to run once:
   Serial.begin(57600); // USB-uart
-  Serial1.begin(57600); // RX/TX pins - uart
-  //Serial1.begin(9600); // RX/TX pins - uart
+  Serial1.begin(115200); // RX/TX pins - uart
   pinMode(LED_BUILTIN_myTX, OUTPUT);
   pinMode(LED_BUILTIN_myRX, OUTPUT);
   joystick.begin(false); // auto=false
@@ -187,6 +174,7 @@ void setup() {
   DynamicHID().prepareOutput(data, sizeof(data));
 
   ee_read(); // fetch the parameters from the internal eeprom
+
 
   for (uint8_t btn=0;btn<BUTTON_COUNT;btn++) {
 	pinMode(buttons[btn],INPUT_PULLUP);
@@ -201,20 +189,10 @@ void setup() {
 			// the expected response lengths vary by pin (arduino library speeds)
 		ee.sb_mid[btn] = ((((0xe65 >> btn)&1)==0) ? 7 : 11);
 	}
-	if (ee.is_dumb_button[btn]>1)
-		ee.is_dumb_button[btn] = 0; // default all to smart buttons
   }
   for (uint8_t i=0;i<4;i++) {
 	pinMode(analogin[i],INPUT_PULLUP);
   }
-
-	// setup the neopixels
-  if (ee.neopixel_count==0xff) {
-		ee.neopixel_count=0;
-  }
-  Serial1.write('n');
-  Serial1.println(ee.neopixel_count, HEX);
-  neopixel_repeat_timer = millis()+10000;
 
 	// Set the Green connector's power enables
   Serial1.write('v');
@@ -225,14 +203,8 @@ void setup() {
 	joystick.setButton(id_btn+BUTTON_COUNT, (ee.id>>id_btn)&1);
   }
 
-  if (ee.linearize>0xf)
-	ee.linearize = 0;
-
   ee_update();
 }
-
-int32_t next_inc=0;
-int16_t pic_inc=0;
 
 int16_t encoder = 0; // accumulator for PIC UART data
 int8_t uart_value=0; // accumulator for UART data
@@ -242,99 +214,7 @@ char uart_command;
 char txled = 0;
 char rxled = 0;
 
-char command_index = 0;
-
-void set_pulse(char pinnum,char len)
-{
- switch(pinnum) {
-		// drive low for a while, then drive high, and immediately tri-state.  This way the pullup resistor won't change the pulse time as much.
-	case 2: while((len--)) FastGPIO::Pin<2>::setOutput(0); FastGPIO::Pin<2>::setOutput(1); FastGPIO::Pin<2>::setInputPulledUp(); break;
-	case 3: while((len--)) FastGPIO::Pin<3>::setOutput(0); FastGPIO::Pin<3>::setOutput(1); FastGPIO::Pin<3>::setInputPulledUp(); break;
-	case 4: while((len--)) FastGPIO::Pin<4>::setOutput(0); FastGPIO::Pin<4>::setOutput(1); FastGPIO::Pin<4>::setInputPulledUp(); break;
-	case 5: while((len--)) FastGPIO::Pin<5>::setOutput(0); FastGPIO::Pin<5>::setOutput(1); FastGPIO::Pin<5>::setInputPulledUp(); break;
-	case 6: while((len--)) FastGPIO::Pin<6>::setOutput(0); FastGPIO::Pin<6>::setOutput(1); FastGPIO::Pin<6>::setInputPulledUp(); break;
-	case 7: while((len--)) FastGPIO::Pin<7>::setOutput(0); FastGPIO::Pin<7>::setOutput(1); FastGPIO::Pin<7>::setInputPulledUp(); break;
-	case 8: while((len--)) FastGPIO::Pin<8>::setOutput(0); FastGPIO::Pin<8>::setOutput(1); FastGPIO::Pin<8>::setInputPulledUp(); break;
-	case 9: while((len--)) FastGPIO::Pin<9>::setOutput(0); FastGPIO::Pin<9>::setOutput(1); FastGPIO::Pin<9>::setInputPulledUp(); break;
-	case 10: while((len--)) FastGPIO::Pin<10>::setOutput(0); FastGPIO::Pin<10>::setOutput(1); FastGPIO::Pin<10>::setInputPulledUp(); break;
-	case 14: while((len--)) FastGPIO::Pin<14>::setOutput(0); FastGPIO::Pin<14>::setOutput(1); FastGPIO::Pin<14>::setInputPulledUp(); break;
-	case 15: while((len--)) FastGPIO::Pin<15>::setOutput(0); FastGPIO::Pin<15>::setOutput(1); FastGPIO::Pin<15>::setInputPulledUp(); break;
-	case 16: while((len--)) FastGPIO::Pin<16>::setOutput(0); FastGPIO::Pin<16>::setOutput(1); FastGPIO::Pin<16>::setInputPulledUp(); break;
- }
-}
-void set_pin(char pinnum,char value)
-{
- switch(pinnum) {
-	case 2: FastGPIO::Pin<2>::setOutput(value); break;
-	case 3: FastGPIO::Pin<3>::setOutput(value); break;
-	case 4: FastGPIO::Pin<4>::setOutput(value); break;
-	case 5: FastGPIO::Pin<5>::setOutput(value); break;
-	case 6: FastGPIO::Pin<6>::setOutput(value); break;
-	case 7: FastGPIO::Pin<7>::setOutput(value); break;
-	case 8: FastGPIO::Pin<8>::setOutput(value); break;
-	case 9: FastGPIO::Pin<9>::setOutput(value); break;
-	case 10: FastGPIO::Pin<10>::setOutput(value); break;
-	case 14: FastGPIO::Pin<14>::setOutput(value); break;
-	case 15: FastGPIO::Pin<15>::setOutput(value); break;
-	case 16: FastGPIO::Pin<16>::setOutput(value); break;
- }
-}
-
-void set_pin_inputpullup(char pinnum)
-{
- switch(pinnum) {
-	case 2: FastGPIO::Pin<2>::setInputPulledUp(); break;
-	case 3: FastGPIO::Pin<3>::setInputPulledUp(); break;
-	case 4: FastGPIO::Pin<4>::setInputPulledUp(); break;
-	case 5: FastGPIO::Pin<5>::setInputPulledUp(); break;
-	case 6: FastGPIO::Pin<6>::setInputPulledUp(); break;
-	case 7: FastGPIO::Pin<7>::setInputPulledUp(); break;
-	case 8: FastGPIO::Pin<8>::setInputPulledUp(); break;
-	case 9: FastGPIO::Pin<9>::setInputPulledUp(); break;
-	case 10: FastGPIO::Pin<10>::setInputPulledUp(); break;
-	case 14: FastGPIO::Pin<14>::setInputPulledUp(); break;
-	case 15: FastGPIO::Pin<15>::setInputPulledUp(); break;
-	case 16: FastGPIO::Pin<16>::setInputPulledUp(); break;
- }
-}
-
-#define MAX_SIMPLE_COUNT 10
-uint8_t simple_count[BUTTON_COUNT];
-
 uint32_t time_last_debug_print;
-
-
-uint16_t lin_adj[][2] = {
-	{0,0},
-	{14,0},
-	{27,85},
-	{51,171},
-	{87,256},
-	{204,341},
-	{385,426},
-	{551,512},
-	{716,597},
-	{876,682},
-	{972,767},
-	{998,853},
-	{1015,938},
-	{1023, 1023}
-};
-
-uint16_t linearize_pot(uint16_t pot,int8_t analognum)
-{
- if (((ee.linearize>>analognum)&1)==0)
-	return pot;
- for (int i=0;;i++) {
-	if ((lin_adj[i][0] <= pot) && (pot <= lin_adj[i+1][0])) {
-		int16_t range = lin_adj[i+1][0] - lin_adj[i][0];
-		int16_t dist = pot - lin_adj[i][0];
-		int16_t change = lin_adj[i+1][1]-lin_adj[i][1];
-		return( lin_adj[i][1] + ((float) change) * dist / range );
-	}
- }
- return(512);
-}
 
 long readVcc() {
   // Read 1.1V reference against AVcc
@@ -379,114 +259,7 @@ void loop() {
 	if (TOGGLING_BUTTON_COUNT>0)
 		joystick.setButton(BUTTON_COUNT + IDBUTTON_COUNT, ((millis()>>7)&1) ^ 1); // make the upper joystick input toggle
 
-	if ((millis()%1000)==0 /*|| (neopixel_repeat_timer > millis()+10000)*/) {
-		Serial1.write('n');
-		Serial1.println(ee.neopixel_count, HEX);
-		Serial1.write('p');
-		Serial1.println(neopixel_pattern, HEX); // should send white
-		Serial1.write('v');
-		Serial1.println(voltage_enables, HEX); // enable/disable dumb power enables
-/*
-		Serial.write('n');
-		Serial.println(ee.neopixel_count, HEX);
-		Serial.write('p');
-		Serial.println(neopixel_pattern, HEX); // should send white
-*/
-		neopixel_repeat_timer = millis()+10000;
-	}
-
-/*
-	int bytes = DynamicHID().available();
-	if (bytes>0) {
-		digitalWrite(LED_BUILTIN_myTX, DynamicHID().read());
-		for (int i=1;i<bytes;i++)
-			DynamicHID().read();
-	}
-*/
-
-
 	txled = 1;
-	command_index=(command_index-1)&0x1f; // send next bit in the 32-bit command
-	for (uint8_t btn=0;btn<BUTTON_COUNT;btn++) {
-			//continue;
-			//if ((btn==7) || (btn==10) || (btn==11))
-				//continue;
-				// Don't drive the PGC and PGD pins to the on-board PIC
-			if ((prog_pic!=0) && ((btn==7) || (btn>=BUTTON_COUNT-2))) {
-				//pinMode(buttons[btn],INPUT_PULLUP);
-				continue;
-			}
-
-				// skip the neopixel button
-			if ((btn==BUTTON_COUNT-1) && (ee.neopixel_count>0)) {
-				joystick.setButton(BUTTON_COUNT-1, ((millis()>>6)&1) ^ 1); // make the neopixel joystick input toggle very fast to make it clear that a button won't work
-				pinMode(buttons[btn],INPUT_PULLUP);
-				continue; // don't drive the LAST button if neopixels are implemented
-			}
-
-				// *****************
-				// read simple buttons
-				// *****************
-			if ((0==digitalRead(buttons[btn])) || (ee.is_dumb_button[btn]==1)) {
-				joystick.setButton(btn, !digitalRead(buttons[btn]));
-				txled ^= (digitalRead(buttons[btn])==0 ? 1 : 0);
-				simple_count[btn] = MAX_SIMPLE_COUNT;
-				continue;
-			}
-
-				// *****************
-				// read smart buttons
-				// *****************
-
-				// figure out what the duration of the command bit should be:
-				// {16'b0, 4'b1010, 1'bTOGGLE, 3'b0, 4'b LED, 4'b0011}
-			uint32_t command = 0x0000a003 + ((smartbutton_test>0)?0x800:0) + ((led_state[btn]&0xf)<<4);
-			char cmd_len = (1^((command>>(command_index&0x1f))&1)) * 2+1;
-
-				// Drive low for a certain amount of time
-			uint8_t high_count=0;
-			noInterrupts();
-			//pinMode(buttons[btn],OUTPUT);
-			//digitalWrite(buttons[btn],0);
-			set_pulse(buttons[btn],cmd_len);  // send a programmable pulse width
-			//set_pulse(buttons[btn],4);  // send a programmable pulse width
-
-			for (uint8_t j=SAMPLES;j!=0;j--)
-				high_count += (digitalRead(buttons[btn])&1);
-			interrupts();
-
-			int low_count = SAMPLES-high_count;
-			if ((low_count>=1) && (low_count<SAMPLES-1)) {
-					// long pulse means smart button was pressed
-				joystick.setButton(btn, (low_count >= ee.sb_mid[btn]) ? 1 : 0);
-				txled ^= ((low_count>=ee.sb_mid[btn]) ? 1 : 0);
-				simple_count[btn] = 0;
-			} else {
-					// if no smart response for a while, assume that it must be a simple button
-				if ((++simple_count[btn]) >= MAX_SIMPLE_COUNT) {
-					simple_count[btn] = MAX_SIMPLE_COUNT;
-					joystick.setButton(btn, !digitalRead(buttons[btn]));
-					txled ^= (digitalRead(buttons[btn])==0 ? 1 : 0);
-				}
-			}
-
-				// always save the shortest and longest responses
-			if (low_count < responselen_min[btn])
-				responselen_min[btn] = low_count;
-			if (low_count > responselen_max[btn])
-				responselen_max[btn] = low_count;
-
-if (debug)
-if (0)
-			if ((low_count>0) && (last_count!=low_count)) {
-				last_count = low_count;
-				Serial.print(btn);
-				Serial.print("->");
-				Serial.println(low_count);
-			}
-
-			
-	}
 	
 		// **************************
 		// count down the number of iterations for the smartbutton_test (set to 100)
@@ -516,88 +289,6 @@ if (0)
 		smartbutton_test = 0;
 	}
 
-if ((ee.scale[0]!=0) && (ee.scale[0]!=0xffff)) {
-	readVcc();
-	long vcc_mv = readVcc();
-	//Serial.print(vcc_mv);
-	//Serial.print(" ");
-
-		// vcc adjusted analog input:
-		// adc / 5000 * vcc_mv
-	uint16_t a0 = analogRead(analogin[0]);
-/*
-	Serial.print("c");
-	Serial.print(ee.center[0]);
-	Serial.print("s");
-	Serial.print(ee.scale[0]);
-	Serial.print("a");
-	Serial.print(adjust_1v_4v_vcc(a0,vcc_mv,0));
-	Serial.print(" ");
-	Serial.print(adjust_1v_4v_vcc(a1,vcc_mv,1));
-	Serial.print(" ");
-*/
-	joystick.setXAxis(linearize_pot(ee.inv[0] ? 1023-adjust_1v_4v_vcc(a0,vcc_mv,0) : adjust_1v_4v_vcc(a0,vcc_mv,0),0));
-} else {
-		// normal analog input
-	joystick.setXAxis(linearize_pot(ee.inv[0] ? 1023-analogRead(analogin[0]) : analogRead(analogin[0]),0));
-}
-if ((ee.scale[1]!=0) && (ee.scale[1]!=0xffff)) {
-	readVcc();
-	long vcc_mv = readVcc();
-		// vcc adjusted analog input:
-		// adc / 5000 * vcc_mv
-	uint16_t a1 = analogRead(analogin[1]);
-	joystick.setYAxis(linearize_pot(ee.inv[1] ? 1023-adjust_1v_4v_vcc(a1,vcc_mv,1) : adjust_1v_4v_vcc(a1,vcc_mv,1),1));
-} else {
-		// normal analog input
-	joystick.setYAxis(linearize_pot(ee.inv[1] ? 1023-analogRead(analogin[1]) : analogRead(analogin[1]),1));
-}
-
-if ((ee.scale[2]!=0) && (ee.scale[2]!=0xffff)) {
-	long vcc_mv = readVcc();
-	uint16_t a2 = analogRead(analogin[2]);
-	joystick.setRxAxis(linearize_pot(ee.inv[2] ? 1023-adjust_1v_4v_vcc(a2,vcc_mv,2) : adjust_1v_4v_vcc(a2,vcc_mv,2),2));
-} else {
-		// normal analog input
-	joystick.setRxAxis(linearize_pot(ee.inv[2] ? 1023-analogRead(analogin[2]) : analogRead(analogin[2]),2));
-}
-if ((ee.scale[3]!=0) && (ee.scale[3]!=0xffff)) {
-	long vcc_mv = readVcc();
-	uint16_t a3 = analogRead(analogin[3]);
-	joystick.setRyAxis(linearize_pot(ee.inv[3] ? 1023-adjust_1v_4v_vcc(a3,vcc_mv,3) : adjust_1v_4v_vcc(a3,vcc_mv,3),3));
-} else {
-		// normal analog input
-	joystick.setRyAxis(linearize_pot(ee.inv[3] ? 1023-analogRead(analogin[3]) : analogRead(analogin[3]),3));
-}
-
-if (0) {
-	Serial.print(analogRead(analogin[0])); Serial.print(" ");
-	Serial.print(analogRead(analogin[1])); Serial.print(" ");
-	//Serial.print(analogRead(analogin[2])); Serial.print(" ");
-	//Serial.print(analogRead(analogin[3])); Serial.print(" ");
-	Serial.print("\n");
-}
-
-	if (1) {
-		if (debug) {
-			if ((time_last_debug_print+250 < millis()) || (time_last_debug_print > millis())) {
-				time_last_debug_print = millis();
-				
-				for (int k=0;k<4;k++) {
-					if ((ee.linearize&(1<<k))!=0) {
-						Serial.print("[");Serial.print(k);Serial.print("] 0x"); 
-						Serial.print(analogRead(analogin[k]), HEX);
-						Serial.print("-> 0x"); Serial.print(linearize_pot(analogRead(analogin[k]),k), HEX);
-						Serial.print(", ");
-					}
-				}
-				Serial.print("\n");
-			}
-		} else {
-			time_last_debug_print  = millis();
-		}
-	}
-
 	// 6.1mm 0x3ff
 	// 5.0mm 0x3e0
 	// 4.0mm 0x350
@@ -606,17 +297,6 @@ if (0) {
 	// 1.0mm 0x2e
 	// 0.0mm 0xe
 	
-		// *************************
-		// send an incrementing value to the PIC.
-		// *************************
-	if (1) { // Neal, todo, fixme: replace this with FFB data (or serial commands from the PC)
-		if ((next_inc <= millis()) || (next_inc > millis()+1000)) {
-			pic_inc ++;
-			next_inc = millis()+5; // delay 100ms
-			//Serial1.println(pic_inc & 0xfff, HEX);
-		}
-	}
-
 		// *************************
 		// receive the encoder update from the PIC
 		// *************************
@@ -705,16 +385,6 @@ if (0) {
 						//Serial.println("Saved");
 					}
 					break;
-				case 'n': // Set the neo-pixel length to the PIC.
-					Serial1.write('n');
-					Serial1.println(uart_value, HEX);
-					ee.neopixel_count=uart_value;
-					ee_update();
-					break;
-				case 'p': // Set the neo-pixel color to the PIC.
-					Serial1.write('p');
-					Serial1.println(neopixel_pattern=uart_value, HEX);
-					break;
 				case 'i': // Invert joystick axis
 					if (uart_value>4)
 						break;
@@ -755,16 +425,26 @@ if (0) {
 				case 'q':
 					prog_pic = uart_value;
 					switch (uart_value) {
-						case 0:
-							pinMode(MCLR,INPUT_PULLUP);
+						case 0: // go back to normal operation
+							//pinMode(MCLR,INPUT_PULLUP);
+							pinMode(MCLR,OUTPUT);
+							digitalWrite(MCLR, 1); // Drive MCLRn high
 							pinMode(PGC,INPUT_PULLUP);
 							pinMode(PGD,INPUT_PULLUP);
+							pinMode(BUFF_ENn,OUTPUT);
+							digitalWrite(BUFF_ENn, 0); // Enable IBUS buffers
+							pinMode(UART_ENn,OUTPUT);
+							digitalWrite(UART_ENn, 1); // Disable UART buffers
 							break;
-						case 1:
+						case 1: // start programming operation
 							pinMode(PGC,OUTPUT);
-							digitalWrite(PGC, 0);
+							digitalWrite(PGC, 0); // Drive PGC low
 							pinMode(MCLR,OUTPUT);
-							digitalWrite(MCLR, 0);
+							digitalWrite(MCLR, 0); // Drive MCLRn low
+							pinMode(BUFF_ENn,OUTPUT);
+							digitalWrite(BUFF_ENn, 1); // Disable IBUS buffers
+							pinMode(UART_ENn,OUTPUT);
+							digitalWrite(UART_ENn, 1); // Disable UART buffers
 							break;
 					}
 					break;
@@ -829,19 +509,13 @@ if (0) {
 					pinMode(PGD,INPUT_PULLUP);
 					break;
 				case '-':
-					if (uart_value32<12)
-						ee.is_dumb_button[uart_value32] = 1;
 					ee_update(); // save the new value to the EEPROM
 					break;
 				case '+':
-					if (uart_value32<12)
-						ee.is_dumb_button[uart_value32] = 0;
 					ee_update(); // save the new value to the EEPROM
 					break;
 				case '/':
-					ee.linearize = (uart_value32&0xf);
 					ee_update(); // save the new value to the EEPROM
-					//Serial.println("updated linearize\n");
 					break;
 				case 'h':
 				default:
@@ -853,8 +527,6 @@ if (0) {
 					Serial.println("'V#'=Set Volage Enables (green conn) EEPROM");
 					Serial.println("'u#'=Set Button 12-15 constant Unique-ID pattern EEPROM");
 					Serial.println("'iQ'=invert joystick 'Q' axis {X,Y,Rx,Ry,Rotary} EEPROM");
-					Serial.println("'n##'=Set num neopixels (0==standard button) EEPROM");
-					Serial.println("'p##'=Set neopixels pattern");
 					Serial.println("'s'=detect and save smartbutton response len EEPROM (use if a smartbutton has button issues)");
 					Serial.println("'/#'=linearize_pots - #=hex enables");
 					Serial.println("'-#'=is dumb button - #=button num EEPROM");

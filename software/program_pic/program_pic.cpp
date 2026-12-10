@@ -122,7 +122,7 @@ int main(int argc, char *argv[])
 	// Setup the hardware for programming mode.
  	// ******************************
  printf("Enter programming mode (MCLRn=0)\n");
- WriteFile(hComm, "n0\n", 3,&bytes_xferred, NULL); // disable neopixel
+ //WriteFile(hComm, "n0\n", 3,&bytes_xferred, NULL); // disable neopixel
  WriteFile(hComm, "q1\n", 3,&bytes_xferred, NULL);
  Sleep(1000);
 
