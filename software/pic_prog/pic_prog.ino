@@ -427,24 +427,27 @@ void loop() {
 					switch (uart_value) {
 						case 0: // go back to normal operation
 							//pinMode(MCLR,INPUT_PULLUP);
+								// driving MCLRn high must be done before driving BUFF_ENn=0
 							pinMode(MCLR,OUTPUT);
 							digitalWrite(MCLR, 1); // Drive MCLRn high
+
+								// tri-state PGC & PGD before enabling BUFF_ENn
 							pinMode(PGC,INPUT_PULLUP);
 							pinMode(PGD,INPUT_PULLUP);
 							pinMode(BUFF_ENn,OUTPUT);
-							digitalWrite(BUFF_ENn, 0); // Enable IBUS buffers
+							digitalWrite(BUFF_ENn, 0); // Enable IBUS/PPM buffers
 							pinMode(UART_ENn,OUTPUT);
 							digitalWrite(UART_ENn, 1); // Disable UART buffers
 							break;
 						case 1: // start programming operation
-							pinMode(PGC,OUTPUT);
-							digitalWrite(PGC, 0); // Drive PGC low
-							pinMode(MCLR,OUTPUT);
-							digitalWrite(MCLR, 0); // Drive MCLRn low
 							pinMode(BUFF_ENn,OUTPUT);
 							digitalWrite(BUFF_ENn, 1); // Disable IBUS buffers
 							pinMode(UART_ENn,OUTPUT);
 							digitalWrite(UART_ENn, 1); // Disable UART buffers
+							pinMode(PGC,OUTPUT);
+							digitalWrite(PGC, 0); // Drive PGC low
+							pinMode(MCLR,OUTPUT);
+							digitalWrite(MCLR, 0); // Drive MCLRn low
 							break;
 					}
 					break;

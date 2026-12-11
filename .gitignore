@@ -50,3 +50,4 @@ software/program_pic/usbjoy.hex
 software/pic_firmware/pic_rotary.X/build/default/production/_ext/1472/pic_rotary.i
 /software/pic_firmware/pic_rotary.X/build
 software/pic_firmware/pic_rotary.X/nbproject/Makefile-default.mk~
+*.ino~
